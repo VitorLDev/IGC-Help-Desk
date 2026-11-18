@@ -1,0 +1,281 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  passwordHash  String?
+  source        String    @default("LOCAL")
+  entraIdId     String?   @unique
+  avatarUrl     String?
+  isActive      Boolean   @default(true)
+  departmentId  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  department    Department?      @relation(fields: [departmentId], references: [id])
+  userRoles     UserRole[]
+  tickets       Ticket[]         @relation("TicketRequester")
+  assignedTickets Ticket[]       @relation("TicketAssignee")
+  messages      TicketMessage[]
+  attachments   TicketAttachment[]
+  history       TicketHistory[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  assignments   TicketAssignment[] @relation("AssignmentAssignee")
+  assignedBy    TicketAssignment[] @relation("AssignmentAssigner")
+
+  @@map("users")
+}
+
+model Role {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  description String?
+  permissions RolePermission[]
+  userRoles   UserRole[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String?
+  resource    String
+  action      String
+  rolePermissions RolePermission[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String       @id @default(cuid())
+  roleId       String
+  permissionId String
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission   @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime     @default(now())
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id        String   @id @default(cuid())
+  userId    String
+  roleId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model Department {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  users       User[]
+  tickets     Ticket[]
+
+  @@map("departments")
+}
+
+model TicketCategory {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  subcategories TicketSubcategory[]
+  tickets     Ticket[]
+
+  @@map("ticket_categories")
+}
+
+model TicketSubcategory {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  categoryId  String
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  category    TicketCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  tickets     Ticket[]
+
+  @@unique([categoryId, name])
+  @@map("ticket_subcategories")
+}
+
+model Ticket {
+  id            String    @id @default(cuid())
+  number        String    @unique
+  title         String
+  description   String
+  status        String    @default("ABERTO")
+  priority      String    @default("NORMAL")
+  categoryId    String
+  subcategoryId String?
+  requesterId   String
+  assigneeId    String?
+  departmentId  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  closedAt      DateTime?
+  resolvedAt    DateTime?
+
+  category      TicketCategory     @relation(fields: [categoryId], references: [id])
+  subcategory   TicketSubcategory? @relation(fields: [subcategoryId], references: [id])
+  requester     User               @relation("TicketRequester", fields: [requesterId], references: [id])
+  assignee      User?              @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  department    Department?        @relation(fields: [departmentId], references: [id])
+  messages      TicketMessage[]
+  attachments   TicketAttachment[]
+  history       TicketHistory[]
+  assignments   TicketAssignment[]
+  notifications Notification[]
+
+  @@index([requesterId])
+  @@index([assigneeId])
+  @@index([status])
+  @@index([priority])
+  @@index([createdAt])
+  @@map("tickets")
+}
+
+model TicketMessage {
+  id        String   @id @default(cuid())
+  content   String
+  type      String   @default("SOLICITANTE")
+  ticketId  String
+  userId    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([ticketId])
+  @@index([userId])
+  @@map("ticket_messages")
+}
+
+model TicketAttachment {
+  id        String   @id @default(cuid())
+  fileName  String
+  filePath  String
+  mimeType  String
+  fileSize  Int
+  ticketId  String
+  userId    String
+  createdAt DateTime @default(now())
+
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([ticketId])
+  @@map("ticket_attachments")
+}
+
+model TicketHistory {
+  id          String   @id @default(cuid())
+  field       String
+  oldValue    String?
+  newValue    String?
+  ticketId    String
+  userId      String
+  createdAt   DateTime @default(now())
+
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([ticketId])
+  @@map("ticket_history")
+}
+
+model TicketAssignment {
+  id          String   @id @default(cuid())
+  ticketId    String
+  assigneeId  String
+  assignedById String
+  assignedAt  DateTime @default(now())
+  unassignedAt DateTime?
+
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  assignee    User     @relation("AssignmentAssignee", fields: [assigneeId], references: [id])
+  assignedBy  User     @relation("AssignmentAssigner", fields: [assignedById], references: [id])
+
+  @@index([ticketId])
+  @@index([assigneeId])
+  @@map("ticket_assignments")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  title     String
+  message   String
+  type      String
+  isRead    Boolean  @default(false)
+  userId    String
+  ticketId  String?
+  createdAt DateTime @default(now())
+  readAt    DateTime?
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ticket    Ticket?  @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String
+  entityId  String?
+  oldData   String?
+  newData   String?
+  userId    String
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  type      String   @default("string")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}

@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IGC HelpDesk — Sistema de Chamados</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🎫</span>
+      <div>
+        <h1>IGC HelpDesk</h1>
+        <p>Sistema de Chamados — Instituto de Gestão e Cidadania</p>
+      </div>
+    </div>
+    <div class="user-info">
+      <span id="userName"> Usuário</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stats" id="stats"></section>
+
+    <div class="toolbar">
+      <button class="btn btn-primary" id="newTicketBtn">+ Novo Chamado</button>
+      <div class="filters">
+        <select id="filterStatus">
+          <option value="todos">Todos os status</option>
+          <option value="Aberto">Aberto</option>
+          <option value="Em Andamento">Em Andamento</option>
+          <option value="Resolvido">Resolvido</option>
+          <option value="Fechado">Fechado</option>
+        </select>
+        <select id="filterPriority">
+          <option value="todas">Todas as prioridades</option>
+          <option value="Baixa">Baixa</option>
+          <option value="Média">Média</option>
+          <option value="Alta">Alta</option>
+          <option value="Urgente">Urgente</option>
+        </select>
+        <input type="text" id="searchInput" placeholder="🔍 Buscar por título ou descrição..." />
+      </div>
+    </div>
+
+    <section class="ticket-list" id="ticketList">
+      <p class="empty-state">Nenhum chamado encontrado. Clique em "+ Novo Chamado" para criar o primeiro.</p>
+    </section>
+  </main>
+
+  <!-- Modal de criação/edição -->
+  <div class="modal" id="ticketModal" hidden>
+    <div class="modal-content">
+      <header class="modal-header">
+        <h2 id="modalTitle">Novo Chamado</h2>
+        <button class="close-btn" id="closeModalBtn">&times;</button>
+      </header>
+      <form id="ticketForm">
+        <input type="hidden" id="ticketId" />
+        <div class="field">
+          <label for="title">Título *</label>
+          <input type="text" id="title" required maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="description">Descrição *</label>
+          <textarea id="description" rows="4" required maxlength="1000"></textarea>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="category">Categoria *</label>
+            <select id="category" required>
+              <option value="Hardware">Hardware</option>
+              <option value="Software">Software</option>
+              <option value="Rede">Rede</option>
+              <option value="Acesso">Acesso</option>
+              <option value="Suporte">Suporte</option>
+              <option value="Outro">Outro</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="priority">Prioridade *</label>
+            <select id="priority" required>
+              <option value="Baixa">Baixa</option>
+              <option value="Média">Média</option>
+              <option value="Alta">Alta</option>
+              <option value="Urgente">Urgente</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="status">Status</label>
+            <select id="status">
+              <option value="Aberto">Aberto</option>
+              <option value="Em Andamento">Em Andamento</option>
+              <option value="Resolvido">Resolvido</option>
+              <option value="Fechado">Fechado</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="requester">Solicitante *</label>
+            <input type="text" id="requester" required maxlength="80" />
+          </div>
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="cancelBtn">CANCELAR</button>
+          <button type="submit" class="btn btn-primary">SALVAR</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
