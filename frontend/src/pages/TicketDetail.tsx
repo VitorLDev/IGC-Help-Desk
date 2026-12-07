@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeftIcon,
@@ -52,7 +52,13 @@ export function TicketDetail() {
   const [messageType, setMessageType] = useState<MessageType>('SUPORTE');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [updatingTicket, setUpdatingTicket] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [satisfactionRating, setSatisfactionRating] = useState<number | null>(null);
+  const [satisfactionNps, setSatisfactionNps] = useState<number | null>(null);
+  const [satisfactionComment, setSatisfactionComment] = useState('');
+  const [submittingSatisfaction, setSubmittingSatisfaction] = useState(false);
   const [editForm, setEditForm] = useState<Partial<Ticket>>({});
+  const attachmentInput = useRef<HTMLInputElement>(null);
 
   const isBasic = hasRole('BASICO') && !hasRole('SUPORTE') && !hasRole('ADMINISTRADOR');
   const isSuporte = hasRole('SUPORTE') || hasRole('ADMINISTRADOR');
@@ -90,6 +96,38 @@ export function TicketDetail() {
       setError(err.response?.data?.error || 'Erro ao enviar mensagem');
     } finally {
       setSendingMessage(false);
+    }
+  };
+
+  const handleUploadAttachment = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !ticket) return;
+
+    setUploadingAttachment(true);
+    try {
+      await ticketApi.uploadAttachment(ticket.id, file);
+      const response = await ticketApi.get(ticket.id);
+      setTicket(response.data);
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Erro ao enviar anexo');
+    } finally {
+      setUploadingAttachment(false);
+      event.target.value = '';
+    }
+  };
+
+  const handleDownloadAttachment = async (attachmentId: string, fileName: string) => {
+    if (!ticket) return;
+    try {
+      const response = await ticketApi.downloadAttachment(ticket.id, attachmentId);
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Erro ao baixar anexo');
     }
   };
 
@@ -139,6 +177,23 @@ export function TicketDetail() {
       setTicket(res.data);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Erro ao reabrir chamado');
+    }
+  };
+
+  const handleSubmitSatisfaction = async () => {
+    if (!ticket || satisfactionRating === null || satisfactionNps === null) return;
+    setSubmittingSatisfaction(true);
+    try {
+      const response = await ticketApi.submitSatisfaction(ticket.id, {
+        rating: satisfactionRating,
+        nps: satisfactionNps,
+        comment: satisfactionComment,
+      });
+      setTicket({ ...ticket, satisfaction: response.data });
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Erro ao enviar avaliação');
+    } finally {
+      setSubmittingSatisfaction(false);
     }
   };
 
@@ -227,6 +282,53 @@ export function TicketDetail() {
             </CardHeader>
             <CardContent>
               <div className="prose dark:prose-invert max-w-none whitespace-pre-wrap">{ticket.description}</div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="text-lg">Anexos ({ticket.attachments?.length || 0})</CardTitle>
+              {canEdit && (
+                <>
+                  <input
+                    ref={attachmentInput}
+                    type="file"
+                    className="hidden"
+                    accept=".jpg,.jpeg,.png,.gif,.pdf,.txt"
+                    onChange={handleUploadAttachment}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    loading={uploadingAttachment}
+                    onClick={() => attachmentInput.current?.click()}
+                  >
+                    <PaperClipIcon className="w-4 h-4" /> Anexar arquivo
+                  </Button>
+                </>
+              )}
+            </CardHeader>
+            <CardContent>
+              {ticket.attachments?.length ? (
+                <ul className="space-y-2">
+                  {ticket.attachments.map((attachment) => (
+                    <li key={attachment.id}>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded-lg p-2 text-left text-primary-700 hover:bg-gray-50 dark:text-primary-300 dark:hover:bg-dark-700"
+                        onClick={() => handleDownloadAttachment(attachment.id, attachment.fileName)}
+                      >
+                        <PaperClipIcon className="h-4 w-4 flex-shrink-0" />
+                        <span className="truncate">{attachment.fileName}</span>
+                        <span className="ml-auto text-xs text-gray-500">{Math.ceil(attachment.fileSize / 1024)} KB</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-gray-500 dark:text-gray-400">Nenhum arquivo anexado.</p>
+              )}
+              <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Formatos aceitos: JPG, PNG, GIF, PDF e TXT. Máximo de 10 MB.</p>
             </CardContent>
           </Card>
 
@@ -434,6 +536,98 @@ export function TicketDetail() {
               </dl>
             </CardContent>
           </Card>
+
+          {ticket.slaInstance && (
+            <Card>
+              <CardHeader><CardTitle className="text-lg">SLA</CardTitle></CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <div>
+                  <p className="text-gray-500 dark:text-gray-400">Primeira resposta</p>
+                  <p className="font-medium text-gray-900 dark:text-white">
+                    {ticket.slaInstance.firstResponseAt
+                      ? `Respondido ${formatDate(ticket.slaInstance.firstResponseAt)}`
+                      : `Prazo ${formatDate(ticket.slaInstance.responseDueAt)}`}
+                  </p>
+                  {ticket.slaInstance.responseBreachedAt && <Badge variant="danger" size="sm">SLA violado</Badge>}
+                </div>
+                <div>
+                  <p className="text-gray-500 dark:text-gray-400">Resolução</p>
+                  <p className="font-medium text-gray-900 dark:text-white">
+                    {ticket.slaInstance.resolvedAt
+                      ? `Resolvido ${formatDate(ticket.slaInstance.resolvedAt)}`
+                      : `Prazo ${formatDate(ticket.slaInstance.resolutionDueAt)}`}
+                  </p>
+                  {ticket.slaInstance.resolutionBreachedAt && <Badge variant="danger" size="sm">SLA violado</Badge>}
+                </div>
+                {ticket.slaInstance.pausedAt && <Badge variant="warning" size="sm">Contagem pausada</Badge>}
+              </CardContent>
+            </Card>
+          )}
+
+          {ticket.requesterId === user?.id && ['RESOLVIDO', 'FECHADO'].includes(ticket.status) && (
+            <Card>
+              <CardHeader><CardTitle className="text-lg">Pesquisa de satisfação</CardTitle></CardHeader>
+              <CardContent className="space-y-4">
+                {ticket.satisfaction ? (
+                  <div className="space-y-2 text-sm text-gray-700 dark:text-gray-300">
+                    <p>Avaliação registrada: {ticket.satisfaction.rating}/5 · NPS {ticket.satisfaction.nps}/10</p>
+                    {ticket.satisfaction.comment && <p>{ticket.satisfaction.comment}</p>}
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <p className="mb-2 text-sm text-gray-600 dark:text-gray-300">Como você avalia o atendimento? (1 a 5)</p>
+                      <div className="flex gap-2">
+                        {[1, 2, 3, 4, 5].map(rating => (
+                          <Button
+                            key={rating}
+                            type="button"
+                            variant={satisfactionRating === rating ? 'primary' : 'secondary'}
+                            onClick={() => setSatisfactionRating(rating)}
+                            aria-pressed={satisfactionRating === rating}
+                            aria-label={`Nota ${rating} de 5`}
+                          >
+                            {rating}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <p className="mb-2 text-sm text-gray-600 dark:text-gray-300">Qual a probabilidade de recomendar nosso suporte? (0 a 10)</p>
+                      <div className="flex flex-wrap gap-2">
+                        {Array.from({ length: 11 }, (_, nps) => (
+                          <Button
+                            key={nps}
+                            type="button"
+                            variant={satisfactionNps === nps ? 'primary' : 'secondary'}
+                            onClick={() => setSatisfactionNps(nps)}
+                            aria-pressed={satisfactionNps === nps}
+                            aria-label={`NPS ${nps} de 10`}
+                          >
+                            {nps}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <Textarea
+                      label="Comentário (opcional)"
+                      value={satisfactionComment}
+                      onChange={event => setSatisfactionComment(event.target.value)}
+                      rows={3}
+                      maxLength={2000}
+                    />
+                    <Button
+                      onClick={handleSubmitSatisfaction}
+                      disabled={satisfactionRating === null || satisfactionNps === null || submittingSatisfaction}
+                      loading={submittingSatisfaction}
+                    >
+                      Enviar avaliação
+                    </Button>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader>

@@ -115,11 +115,21 @@ export interface Ticket {
   attachments?: TicketAttachment[];
   history?: TicketHistory[];
   assignments?: TicketAssignment[];
+  slaInstance?: TicketSlaInstance | null;
+  satisfaction?: TicketSatisfaction | null;
   _count?: { messages: number; attachments: number };
   createdAt: string;
   updatedAt: string;
   closedAt?: string | null;
   resolvedAt?: string | null;
+}
+
+export interface TicketSatisfaction {
+  id: string;
+  rating: number;
+  nps: number | null;
+  comment?: string | null;
+  respondedAt: string;
 }
 
 export interface TicketMessage {
@@ -165,6 +175,16 @@ export interface TicketAssignment {
   assignedBy: User;
   assignedAt: string;
   unassignedAt?: string | null;
+}
+
+export interface TicketSlaInstance {
+  responseDueAt: string;
+  resolutionDueAt: string;
+  firstResponseAt?: string | null;
+  resolvedAt?: string | null;
+  responseBreachedAt?: string | null;
+  resolutionBreachedAt?: string | null;
+  pausedAt?: string | null;
 }
 
 export interface Notification {
@@ -256,6 +276,38 @@ export interface TicketStats {
   byPriority: { priority: string; count: number }[];
   byCategory: { categoria: string; count: number }[];
   recent: Ticket[];
+}
+
+export interface ExecutiveDashboardMetrics {
+  period: { from: string; to: string };
+  openTickets: number;
+  closedTickets: number;
+  backlog: number;
+  mttaMinutes: number;
+  mttrMinutes: number;
+  slaCompliance: number;
+  slaBreaches: number;
+  resolvedTickets: number;
+  satisfactionAverage: number;
+  npsAverage: number;
+  satisfactionResponses: number;
+  satisfactionTrend: { month: string; averageRating: number; averageNps: number | null; responses: number }[];
+  satisfactionByDepartment: { name: string; averageRating: number; averageNps: number | null; responses: number }[];
+  satisfactionByTechnician: { name: string; averageRating: number; averageNps: number | null; responses: number }[];
+  topCategories: { name: string; count: number }[];
+  topDepartments: { name: string; count: number }[];
+  topRequesters: { name: string; count: number }[];
+  ticketsByMonth: { month: string; total: number }[];
+}
+
+export interface SlaDashboardMetrics {
+  period: { from: string; to: string };
+  activeInstances: number;
+  responseBreaches: number;
+  resolutionBreaches: number;
+  totalBreaches: number;
+  compliance: number;
+  dueSoon: number;
 }
 
 export interface AuthTokens {

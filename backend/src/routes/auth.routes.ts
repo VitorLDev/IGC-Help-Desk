@@ -1,5 +1,15 @@
 import { Router } from 'express';
-import { login, me, refreshToken, logout, changePassword } from '../controllers/auth.controller';
+import {
+  login,
+  me,
+  refreshToken,
+  logout,
+  changePassword,
+  getEntraStatus,
+  startEntraLogin,
+  completeEntraLogin,
+  exchangeEntraSession,
+} from '../controllers/auth.controller';
 import { loginValidation, changePasswordValidation } from '../controllers/auth.controller';
 import { validate } from '../middleware/validation.middleware';
 import { authMiddleware } from '../middleware/auth.middleware';
@@ -11,5 +21,9 @@ router.post('/refresh', refreshToken);
 router.post('/logout', logout);
 router.get('/me', authMiddleware, me);
 router.post('/change-password', authMiddleware, changePasswordValidation, validate, changePassword);
+router.get('/entra/status', getEntraStatus);
+router.get('/entra/start', startEntraLogin);
+router.get('/entra/callback', completeEntraLogin);
+router.post('/entra/session', exchangeEntraSession);
 
 export default router;

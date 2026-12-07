@@ -1,6 +1,21 @@
 version: '3.8'
 
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: igc_helpdesk
+      POSTGRES_USER: helpdesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no ambiente}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U helpdesk -d igc_helpdesk"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: ./backend
@@ -8,14 +23,22 @@ services:
     ports:
       - "3001:3001"
     environment:
-      - DATABASE_URL=file:/data/dev.db
+      - DATABASE_URL=${DATABASE_URL:?Configure DATABASE_URL com a senha do PostgreSQL codificada para URL}
       - NODE_ENV=production
-      - FRONTEND_URL=http://localhost:5173
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:5173}
       - JWT_SECRET=${JWT_SECRET:?Configure JWT_SECRET no ambiente antes de iniciar}
+      - ENTRA_ID_CLIENT_ID=${ENTRA_ID_CLIENT_ID:-}
+      - ENTRA_ID_CLIENT_SECRET=${ENTRA_ID_CLIENT_SECRET:-}
+      - ENTRA_ID_TENANT_ID=${ENTRA_ID_TENANT_ID:-}
+      - ENTRA_ID_REDIRECT_URI=${ENTRA_ID_REDIRECT_URI:-}
+      - MICROSOFT_GRAPH_SENDER=${MICROSOFT_GRAPH_SENDER:-}
+      - TEAMS_WEBHOOK_URL=${TEAMS_WEBHOOK_URL:-}
       - DEMO_MODE=false
     volumes:
-      - backend_data:/data
-      - ./backend/uploads:/app/uploads
+      - backend_uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:3001/health"]
@@ -29,12 +52,11 @@ services:
       dockerfile: Dockerfile
     ports:
       - "5173:80"
-    environment:
-      - VITE_API_URL=http://localhost:3001/api
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
 
 volumes:
-  backend_data:
+  postgres_data:
+  backend_uploads:

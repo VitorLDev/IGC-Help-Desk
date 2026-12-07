@@ -1,5 +1,10 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
-import type { AuthTokens, LoginCredentials } from '../types';
+import type {
+  AuthTokens,
+  ExecutiveDashboardMetrics,
+  LoginCredentials,
+  SlaDashboardMetrics,
+} from '../types';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -93,6 +98,8 @@ api.interceptors.response.use(
 
 export const authApi = {
   login: (credentials: LoginCredentials) => api.post<{ user: any; accessToken: string }>('/auth/login', credentials),
+  entraStatus: () => api.get<{ enabled: boolean }>('/auth/entra/status'),
+  entraSession: () => api.post<{ user: any; accessToken: string }>('/auth/entra/session'),
   me: () => api.get('/auth/me'),
   refresh: () => api.post('/auth/refresh'),
   logout: () => api.post('/auth/logout'),
@@ -105,9 +112,20 @@ export const ticketApi = {
   create: (data: any) => api.post('/tickets', data),
   update: (id: string, data: any) => api.patch(`/tickets/${id}`, data),
   addMessage: (id: string, data: { content: string; type: string }) => api.post(`/tickets/${id}/messages`, data),
+  uploadAttachment: (id: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/tickets/${id}/attachments`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  downloadAttachment: (id: string, attachmentId: string) =>
+    api.get(`/tickets/${id}/attachments/${attachmentId}`, { responseType: 'blob' }),
   delete: (id: string) => api.delete(`/tickets/${id}`),
   assume: (id: string) => api.post(`/tickets/${id}/assume`),
   reopen: (id: string) => api.post(`/tickets/${id}/reopen`),
+  submitSatisfaction: (id: string, data: { rating: number; nps: number; comment?: string }) =>
+    api.post(`/tickets/${id}/satisfaction`, data),
   dashboard: () => api.get('/tickets/dashboard'),
   stats: (params?: Record<string, any>) => api.get('/tickets/stats', { params }),
 };
@@ -167,6 +185,19 @@ export const notificationApi = {
 
 export const auditApi = {
   list: (params?: Record<string, any>) => api.get('/audit', { params }),
+};
+
+export const reportApi = {
+  executive: (params?: { from?: string; to?: string }) =>
+    api.get<ExecutiveDashboardMetrics>('/reports/executive', { params }),
+};
+
+export const slaApi = {
+  dashboard: (params?: { from?: string; to?: string }) =>
+    api.get<SlaDashboardMetrics>('/sla/dashboard', { params }),
+  policies: () => api.get('/sla/policies'),
+  updatePolicy: (id: string, data: { targets: Array<{ priority: string; responseMinutes: number; resolutionMinutes: number }>; pauseStatuses: string[] }) =>
+    api.put(`/sla/policies/${id}`, data),
 };
 
 export const setAuthTokens = (tokens: AuthTokens) => {

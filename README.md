@@ -6,7 +6,7 @@ Sistema completo de helpdesk para o Instituto de Gestão e Cidadania, com autent
 
 ### Backend
 - **Node.js + Express + TypeScript**
-- **Prisma ORM** com SQLite (desenvolvimento e configuração atual de execução)
+- **Prisma ORM** com PostgreSQL
 - **JWT** para autenticação stateless
 - **bcryptjs** para hash de senhas
 - **Zod** para validação
@@ -28,7 +28,7 @@ Sistema completo de helpdesk para o Instituto de Gestão e Cidadania, com autent
 
 ### Autenticação e Autorização
 - ✅ Login com usuários locais (desenvolvimento)
-- ✅ Preparação para Microsoft Entra ID (Azure AD) / OAuth 2.0 / OIDC
+- ✅ Login Microsoft Entra ID com OAuth 2.0 / OpenID Connect e provisionamento no primeiro acesso
 - ✅ JWT com access token + refresh token (httpOnly cookies)
 - ✅ RBAC com 3 roles: **Básico**, **Suporte**, **Administrador**
 - ✅ Permissões granulares por recurso/ação
@@ -42,7 +42,11 @@ Sistema completo de helpdesk para o Instituto de Gestão e Cidadania, com autent
 - ✅ Atribuição de responsável
 - ✅ Mensagens (solicitante, suporte, interno, sistema)
 - ✅ Histórico completo de alterações
-- ✅ Anexos (estrutura preparada)
+- ✅ Upload e download autenticados de anexos com limite e validação de tipo
+- ✅ SLA de resposta e resolução, pausas, monitoramento e alertas
+- ✅ Dashboard executivo com métricas de SLA, MTTA/MTTR e satisfação
+- ✅ Notificações por Microsoft Graph e Teams via outbox com retry
+- ✅ Pesquisa de satisfação com nota, NPS e comentário
 - ✅ Filtros avançados, busca, ordenação, paginação
 
 ### Dashboards por Role
@@ -79,13 +83,13 @@ cd backend
 npm install
 cp .env.example .env  # Configure as variáveis se necessário
 npm run prisma:generate
-npm run prisma:migrate
+npm run prisma:deploy
 npm run db:seed
 npm run dev
 ```
 Servidor inicia em `http://localhost:3001`
 
-Para produção, configure um segredo JWT forte e execute `npm run prisma:deploy` para aplicar as migrations existentes. O schema atual está configurado apenas para SQLite; PostgreSQL requer uma configuração/schema específico antes de ser usado.
+O banco principal é PostgreSQL. `prisma:deploy` aplica as migrations; o seed contém somente dados de demonstração e não deve ser executado em produção. A migration PostgreSQL é um baseline para banco novo; não há ETL automático para copiar os dados existentes de SQLite.
 
 ### Frontend
 ```bash
@@ -95,14 +99,9 @@ npm run dev
 ```
 Aplicação inicia em `http://localhost:5173`
 
-## 👤 Credenciais de Teste
+## 👤 Dados de Desenvolvimento
 
-| Usuário | Senha | Role |
-|---------|-------|------|
-| admin@igc.org.br | 123456 | Administrador |
-| suporte@igc.org.br | 123456 | Suporte |
-| teste@igc.org.br | teste | Básico |
-| carlos@igc.org.br | teste | Básico |
+O comando `npm run db:seed` cria usuários e dados de demonstração para uso local. Não execute esse seed em produção; configure usuários e senhas próprias antes de disponibilizar o sistema.
 
 ## 📁 Estrutura do Projeto
 
@@ -142,18 +141,23 @@ IGC HelpDesk/
 └── README.md
 ```
 
-## 🔐 Configuração Microsoft Entra ID (Produção)
+## 🔐 Configuração Microsoft Entra ID e notificações
 
 1. Registre a aplicação no Azure Portal
-2. Configure Redirect URI: `https://seu-dominio.com/api/auth/entra-id/callback`
-3. Adicione as variáveis no `.env`:
+2. Configure a Redirect URI como `https://seu-dominio.com/api/auth/entra/callback`
+3. Configure `ENTRA_ID_CLIENT_ID`, `ENTRA_ID_CLIENT_SECRET`, `ENTRA_ID_TENANT_ID` e `ENTRA_ID_REDIRECT_URI` no ambiente do backend.
+4. Para e-mail, conceda à aplicação a permissão de aplicação `Mail.Send` no Microsoft Graph e aprovação administrativa. Configure:
 ```env
-ENTRA_ID_CLIENT_ID=seu-client-id
-ENTRA_ID_CLIENT_SECRET=seu-client-secret
-ENTRA_ID_TENANT_ID=seu-tenant-id
-ENTRA_ID_REDIRECT_URI=https://seu-dominio.com/api/auth/entra-id/callback
-DEMO_MODE=false
+MICROSOFT_GRAPH_SENDER=helpdesk@seu-dominio.com
 ```
+5. Para publicar notificações em um canal Teams, configure `TEAMS_WEBHOOK_URL` com um webhook HTTPS autorizado. As notificações são processadas em segundo plano; falhas são registradas e reprocessadas com intervalo crescente.
+6. Mantenha `DEMO_MODE=false` em produção.
+
+## 🐘 Execução com Docker Compose
+
+Configure no arquivo `.env` da raiz `POSTGRES_PASSWORD` (senha literal definida no container), `DATABASE_URL` (mesma senha codificada para URL, usando o host `db`), `JWT_SECRET` (mínimo de 32 caracteres) e `FRONTEND_URL` com a origem pública do frontend. Exemplo: `DATABASE_URL=postgresql://helpdesk:minha%40senha@db:5432/igc_helpdesk?schema=public`. Configure também as variáveis Entra/Graph/Teams quando necessárias e execute `docker compose up --build -d`. O backend aplica as migrations na inicialização.
+
+O volume `postgres_data` persiste o banco e `backend_uploads` persiste os anexos; configure backup externo desses volumes antes de produção.
 
 ## 📝 Scripts Disponíveis
 

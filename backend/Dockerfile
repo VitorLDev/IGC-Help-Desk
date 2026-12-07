@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 
-COPY prisma/schema.prisma ./prisma/schema.prisma
+COPY prisma ./prisma
 RUN npx prisma generate
 
 COPY tsconfig.json ./
@@ -18,12 +18,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package*.json ./
-COPY prisma/schema.prisma ./prisma/schema.prisma
+COPY prisma ./prisma
 RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
-COPY prisma/migrations ./prisma/migrations
-RUN mkdir -p uploads /data
+RUN mkdir -p uploads
 
 EXPOSE 3001
 

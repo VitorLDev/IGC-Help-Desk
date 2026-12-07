@@ -12,10 +12,16 @@ import settingsRoutes from './routes/settings.routes';
 import rbacRoutes from './routes/rbac.routes';
 import notificationRoutes from './routes/notification.routes';
 import auditRoutes from './routes/audit.routes';
+import reportRoutes from './routes/report.routes';
+import slaRoutes from './routes/sla.routes';
 import { initializeRbac } from './services/rbac.service';
+import { initializeDefaultSlaPolicy, startSlaMonitor } from './services/sla.service';
+import { startOutboxWorker } from './services/outbox.service';
 import prisma from './config/prisma';
+import rateLimit from 'express-rate-limit';
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(cors({
   origin: config.frontendUrl,
@@ -23,6 +29,14 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(cookieParser());
+
+app.use('/api/auth/login', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas tentativas de login; tente novamente mais tarde' },
+}));
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -37,6 +51,8 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/rbac', rbacRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/sla', slaRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
@@ -48,9 +64,13 @@ async function start() {
 
     await initializeRbac();
     console.log('✅ RBAC inicializado');
+    await initializeDefaultSlaPolicy();
+    console.log('✅ Políticas de SLA inicializadas');
+    startSlaMonitor();
+    startOutboxWorker();
 
-    app.listen(config.port, () => {
-      console.log(`🚀 Servidor rodando na porta ${config.port}`);
+    app.listen(config.port, config.host, () => {
+      console.log(`🚀 Servidor rodando em ${config.host}:${config.port}`);
       console.log(`📝 Ambiente: ${config.nodeEnv}`);
     });
   } catch (error) {

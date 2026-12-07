@@ -16,6 +16,10 @@ import { AdminAudit } from './pages/admin/Audit';
 import { Loading } from './components/ui';
 import type { RoleName } from './types';
 
+const ExecutiveDashboard = React.lazy(() =>
+  import('./pages/ExecutiveDashboard').then(module => ({ default: module.ExecutiveDashboard }))
+);
+
 function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode; allowedRoles?: RoleName[] }) {
   const { isAuthenticated, isLoading, hasRole } = useAuth();
 
@@ -59,6 +63,13 @@ export default function App() {
         <Route path="/tickets/new" element={<PrivateRoute><NewTicket /></PrivateRoute>} />
         <Route path="/tickets/all" element={<PrivateRoute allowedRoles={['SUPORTE', 'ADMINISTRADOR']}><TicketList /></PrivateRoute>} />
         <Route path="/tickets/:id" element={<PrivateRoute><TicketDetail /></PrivateRoute>} />
+        <Route path="/reports" element={
+          <PrivateRoute allowedRoles={['SUPORTE', 'ADMINISTRADOR']}>
+            <React.Suspense fallback={<Loading text="Carregando dashboard..." />}>
+              <ExecutiveDashboard />
+            </React.Suspense>
+          </PrivateRoute>
+        } />
 
         <Route path="/admin" element={<PrivateRoute allowedRoles={['ADMINISTRADOR']}><Outlet /></PrivateRoute>}>
           <Route path="users" element={<AdminUsers />} />

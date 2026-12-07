@@ -1,6 +1,8 @@
+import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma';
 import { createAuditLog } from './audit.service';
 import { createNotification, createNotificationsForUsers, NotificationType } from './notification.service';
+import { applyTicketSlaUpdate, createTicketSla, recordSlaFirstResponse } from './sla.service';
 
 export interface CreateTicketData {
   title: string;
@@ -23,40 +25,93 @@ export interface UpdateTicketData {
   departmentId?: string | null;
 }
 
-export async function generateTicketNumber(): Promise<string> {
-  const year = new Date().getFullYear();
-  const count = await prisma.ticket.count({
-    where: {
-      createdAt: {
-        gte: new Date(`${year}-01-01`),
-        lt: new Date(`${year + 1}-01-01`),
+async function enqueueTicketEvent(
+  tx: Prisma.TransactionClient,
+  ticket: { id: string; number: string; title: string; status: string; priority: string },
+  eventType: string,
+  recipients: string[]
+) {
+  const uniqueRecipients = [...new Set(recipients.filter(Boolean))];
+  await tx.outboxEvent.create({
+    data: {
+      eventType,
+      aggregateId: ticket.id,
+      payload: {
+        ticketId: ticket.id,
+        number: ticket.number,
+        title: ticket.title,
+        status: ticket.status,
+        priority: ticket.priority,
+        recipients: uniqueRecipients,
       },
     },
   });
-  return `TK-${year}-${String(count + 1).padStart(5, '0')}`;
+}
+
+async function nextTicketNumber(tx: Prisma.TransactionClient, now: Date): Promise<string> {
+  const year = now.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(year, 0, 1));
+  const nextYearStart = new Date(Date.UTC(year + 1, 0, 1));
+  const existingCount = await tx.ticket.count({
+    where: {
+      createdAt: {
+        gte: yearStart,
+        lt: nextYearStart,
+      },
+    },
+  });
+  const sequence = await tx.ticketNumberSequence.upsert({
+    where: { year },
+    create: { year, lastNumber: existingCount + 1 },
+    update: { lastNumber: { increment: 1 } },
+  });
+  return `TK-${year}-${String(sequence.lastNumber).padStart(5, '0')}`;
+}
+
+export async function generateTicketNumber(): Promise<string> {
+  const now = new Date();
+  return prisma.$transaction(tx => nextTicketNumber(tx, now));
 }
 
 export async function createTicket(data: CreateTicketData, userId: string) {
-  const number = await generateTicketNumber();
-
-  const ticket = await prisma.ticket.create({
-    data: {
-      number,
-      title: data.title,
-      description: data.description,
-      categoryId: data.categoryId,
-      subcategoryId: data.subcategoryId,
-      priority: data.priority,
-      departmentId: data.departmentId,
-      requesterId: data.requesterId,
-      status: 'ABERTO',
-    },
-    include: {
-      category: true,
-      subcategory: true,
-      requester: { select: { id: true, name: true, email: true } },
-      department: true,
-    },
+  const createdAt = new Date();
+  const ticket = await prisma.$transaction(async tx => {
+    const number = await nextTicketNumber(tx, createdAt);
+    const created = await tx.ticket.create({
+      data: {
+        number,
+        title: data.title,
+        description: data.description,
+        categoryId: data.categoryId,
+        subcategoryId: data.subcategoryId,
+        priority: data.priority,
+        departmentId: data.departmentId,
+        requesterId: data.requesterId,
+        status: 'ABERTO',
+        createdAt,
+      },
+      include: {
+        category: true,
+        subcategory: true,
+        requester: { select: { id: true, name: true, email: true } },
+        department: true,
+      },
+    });
+    await createTicketSla(tx, created.id, created.priority, createdAt);
+    const supportUsers = await tx.user.findMany({
+      where: {
+        isActive: true,
+        userRoles: { some: { role: { name: { in: ['SUPORTE', 'ADMINISTRADOR'] } } } },
+      },
+      select: { id: true },
+    });
+    await enqueueTicketEvent(
+      tx,
+      created,
+      'TICKET_CREATED',
+      [created.requesterId, ...supportUsers.map(supportUser => supportUser.id)]
+    );
+    return created;
   });
 
   await createAuditLog({
@@ -168,6 +223,8 @@ export async function getTicketById(id: string) {
       requester: { select: { id: true, name: true, email: true, avatarUrl: true } },
       assignee: { select: { id: true, name: true, email: true, avatarUrl: true } },
       department: true,
+      slaInstance: true,
+      satisfaction: true,
       messages: {
         include: {
           user: { select: { id: true, name: true, email: true, avatarUrl: true } },
@@ -216,25 +273,77 @@ export async function updateTicket(id: string, data: UpdateTicketData, userId: s
     }
   });
 
-  const updateData: any = { ...data };
-
-  if (data.status === 'RESOLVIDO' && currentTicket.status !== 'RESOLVIDO') {
-    updateData.resolvedAt = new Date();
+  const now = new Date();
+  const updateData: Prisma.TicketUncheckedUpdateInput = { ...data };
+  if (data.status && ['RESOLVIDO', 'FECHADO'].includes(data.status) && currentTicket.status !== data.status) {
+    updateData.resolvedAt = now;
   }
   if (data.status === 'FECHADO' && currentTicket.status !== 'FECHADO') {
-    updateData.closedAt = new Date();
+    updateData.closedAt = now;
+  }
+  if (data.status === 'REABERTO' && currentTicket.status !== 'REABERTO') {
+    updateData.resolvedAt = null;
+    updateData.closedAt = null;
   }
 
-  const ticket = await prisma.ticket.update({
-    where: { id },
-    data: updateData,
-    include: {
-      category: true,
-      subcategory: true,
-      requester: { select: { id: true, name: true, email: true } },
-      assignee: { select: { id: true, name: true, email: true } },
-      department: true,
-    },
+  const ticket = await prisma.$transaction(async tx => {
+    const updated = await tx.ticket.update({
+      where: { id },
+      data: updateData,
+      include: {
+        category: true,
+        subcategory: true,
+        requester: { select: { id: true, name: true, email: true } },
+        assignee: { select: { id: true, name: true, email: true } },
+        department: true,
+      },
+    });
+
+    if (data.status !== undefined || data.priority !== undefined) {
+      await applyTicketSlaUpdate(
+        tx,
+        id,
+        currentTicket.status,
+        data.status,
+        currentTicket.priority,
+        data.priority,
+        currentTicket.createdAt,
+        now
+      );
+    }
+
+    if (data.assigneeId !== undefined && data.assigneeId !== currentTicket.assigneeId) {
+      await tx.ticketAssignment.updateMany({
+        where: { ticketId: id, unassignedAt: null },
+        data: { unassignedAt: now },
+      });
+      if (data.assigneeId) {
+        await tx.ticketAssignment.create({
+          data: { ticketId: id, assigneeId: data.assigneeId, assignedById: userId },
+        });
+      }
+    }
+
+    const recipients = [updated.requesterId, updated.assigneeId].filter(
+      (recipientId): recipientId is string => Boolean(recipientId)
+    );
+    if (data.status !== undefined && data.status !== currentTicket.status) {
+      const eventType = data.status === 'RESOLVIDO'
+        ? 'TICKET_RESOLVED'
+        : data.status === 'FECHADO'
+          ? 'TICKET_CLOSED'
+          : data.status === 'REABERTO'
+            ? 'TICKET_REOPENED'
+            : 'TICKET_STATUS_CHANGED';
+      await enqueueTicketEvent(tx, updated, eventType, recipients);
+    }
+    if (data.priority !== undefined && data.priority !== currentTicket.priority) {
+      await enqueueTicketEvent(tx, updated, 'TICKET_PRIORITY_CHANGED', recipients);
+    }
+    if (data.assigneeId !== undefined && data.assigneeId !== currentTicket.assigneeId) {
+      await enqueueTicketEvent(tx, updated, 'TICKET_ASSIGNED', [...recipients, data.assigneeId || '']);
+    }
+    return updated;
   });
 
   if (Object.keys(oldData).length > 0) {
@@ -278,13 +387,6 @@ export async function updateTicket(id: string, data: UpdateTicketData, userId: s
         });
       }
 
-      await prisma.ticketAssignment.create({
-        data: {
-          ticketId: id,
-          assigneeId: data.assigneeId!,
-          assignedById: userId,
-        },
-      });
     }
   }
 
@@ -299,9 +401,24 @@ export async function addMessage(ticketId: string, content: string, type: 'SOLIC
 
   if (!ticket) return null;
 
-  const message = await prisma.ticketMessage.create({
-    data: { content, type, ticketId, userId },
-    include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+  const message = await prisma.$transaction(async tx => {
+    const created = await tx.ticketMessage.create({
+      data: { content, type, ticketId, userId },
+      include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+    });
+    if (type === 'SUPORTE') await recordSlaFirstResponse(tx, ticketId, created.createdAt);
+    if (type !== 'INTERNO') {
+      const recipientIds = type === 'SUPORTE'
+        ? [ticket.requesterId]
+        : [ticket.assigneeId || ''];
+      await enqueueTicketEvent(
+        tx,
+        ticket,
+        'TICKET_MESSAGE_ADDED',
+        recipientIds.filter(recipientId => recipientId && recipientId !== userId)
+      );
+    }
+    return created;
   });
 
   await createAuditLog({
@@ -313,9 +430,9 @@ export async function addMessage(ticketId: string, content: string, type: 'SOLIC
   });
 
   const notifyUserIds: string[] = [];
-  if (type === 'SUPORTE' || type === 'INTERNO') {
+  if (type === 'SUPORTE') {
     if (ticket.requesterId !== userId) notifyUserIds.push(ticket.requesterId);
-  } else {
+  } else if (type === 'SOLICITANTE') {
     if (ticket.assigneeId && ticket.assigneeId !== userId) notifyUserIds.push(ticket.assigneeId);
   }
 
@@ -384,12 +501,12 @@ export async function getDashboardStats(userId: string, role: string) {
     prisma.ticket.count({ where: { assigneeId: userId } }),
   ]);
 
-  const ticketsPorMes = await prisma.$queryRaw<{ mes: string; total: number | bigint }[]>`
-    SELECT strftime('%Y-%m', "createdAt") as mes, COUNT(*) as total
-    FROM "tickets"
-    WHERE "createdAt" >= date('now', '-6 months')
-    GROUP BY mes
-    ORDER BY mes
+  const ticketsPorMes = await prisma.$queryRaw<{ mes: string; total: number }[]>`
+    SELECT to_char(date_trunc('month', "createdAt"), 'YYYY-MM') AS mes, COUNT(*)::int AS total
+    FROM tickets
+    WHERE "createdAt" >= date_trunc('month', CURRENT_DATE) - INTERVAL '5 months'
+    GROUP BY date_trunc('month', "createdAt")
+    ORDER BY date_trunc('month', "createdAt")
   `;
 
   const ticketsPorCategoria = await prisma.ticket.groupBy({
@@ -411,7 +528,7 @@ export async function getDashboardStats(userId: string, role: string) {
     fechados,
     altaPrioridade,
     meusChamados,
-    ticketsPorMes: ticketsPorMes.map(ticket => ({ ...ticket, total: Number(ticket.total) })),
+    ticketsPorMes,
     ticketsPorCategoria: ticketsPorCategoria.map(c => ({
       categoria: categorias.find(cat => cat.id === c.categoryId)?.name || c.categoryId,
       count: c._count,

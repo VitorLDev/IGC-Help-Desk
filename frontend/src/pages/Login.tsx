@@ -1,18 +1,50 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { TicketIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Button, Input, Alert } from '../components/ui';
+import { authApi } from '../services/api';
 
 export function Login() {
-  const { login, isLoading: authLoading } = useAuth();
+  const { login, refreshUser, isLoading: authLoading } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [entraEnabled, setEntraEnabled] = useState(false);
+  const entraCallbackStarted = useRef(false);
+
+  useEffect(() => {
+    authApi.entraStatus()
+      .then(({ data }) => setEntraEnabled(data.enabled))
+      .catch((statusError) => console.error('Erro ao verificar autenticação Microsoft:', statusError));
+  }, []);
+
+  useEffect(() => {
+    const result = new URLSearchParams(location.search).get('entra');
+    if (result === 'error') {
+      setError('Não foi possível entrar com a conta Microsoft. Verifique a configuração ou contate o administrador.');
+      return;
+    }
+    if (result !== 'success' || entraCallbackStarted.current) return;
+
+    entraCallbackStarted.current = true;
+    setIsLoading(true);
+    authApi.entraSession()
+      .then(async ({ data }) => {
+        localStorage.setItem('accessToken', data.accessToken);
+        await refreshUser();
+        navigate('/dashboard', { replace: true });
+      })
+      .catch((sessionError) => {
+        setError(sessionError.response?.data?.error || 'A sessão Microsoft expirou. Tente entrar novamente.');
+      })
+      .finally(() => setIsLoading(false));
+  }, [location.search, navigate, refreshUser]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,12 +62,6 @@ export function Login() {
       setIsLoading(false);
     }
   };
-
-  const demoAccounts = [
-    { email: 'admin@igc.org.br', password: '123456', role: 'Administrador' },
-    { email: 'suporte@igc.org.br', password: '123456', role: 'Suporte' },
-    { email: 'teste@igc.org.br', password: 'teste', role: 'Básico' },
-  ];
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-dark-900 flex items-center justify-center p-4">
@@ -115,41 +141,23 @@ export function Login() {
             </Button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-gray-200 dark:border-dark-700">
-            <p className="text-sm text-gray-500 dark:text-gray-400 text-center mb-4">
-              Contas de demonstração
-            </p>
-            <div className="space-y-2">
-              {demoAccounts.map((account) => (
-                <button
-                  key={account.email}
-                  onClick={() => {
-                    setEmail(account.email);
-                    setPassword(account.password);
-                  }}
-                  className="w-full px-3 py-2 text-left text-sm bg-gray-50 dark:bg-dark-700 border border-gray-200 dark:border-dark-600 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-600 transition-colors"
-                >
-                  <span className="font-medium text-gray-900 dark:text-white">{account.role}</span>
-                  <span className="text-gray-500 dark:text-gray-400 ml-2">{account.email}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="mt-6">
             <button
               type="button"
-              className="w-full btn-secondary"
-              disabled
+              className="w-full btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={!entraEnabled || isLoading}
+              onClick={() => window.location.assign('/api/auth/entra/start')}
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24">
                 <path fill="currentColor" d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
               </svg>
               Entrar com Microsoft (Entra ID)
             </button>
-            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400 text-center">
-              Em desenvolvimento - Use as contas de demonstração acima
-            </p>
+            {!entraEnabled && (
+              <p className="mt-2 text-xs text-gray-500 dark:text-gray-400 text-center">
+                Autenticação Microsoft ainda não configurada.
+              </p>
+            )}
           </div>
         </div>
 
